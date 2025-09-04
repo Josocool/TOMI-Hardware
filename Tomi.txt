@@ -1,0 +1,112 @@
+#include <Servo.h>
+
+Servo servoX;
+Servo servoY;
+
+const int SERVO_X_PIN = 9;
+const int SERVO_Y_PIN = 10;
+
+const int MIC_LEFT_PIN = A0;
+const int MIC_RIGHT_PIN = A1;
+
+int posX = 130;
+int posY = 90;
+String mode = "FACE";
+
+unsigned long lastRotateTime = 0;
+const int rotateInterval = 200; // ms ระยะห่างในการหมุน
+bool rotating = false;
+int rotateState = 0;  // 0 → ไปขวา, 1 → ไปซ้าย, 2 → กลับกลาง
+int rotateCount = 0;
+int maxRotates = 2;
+
+void setup() {
+  Serial.begin(9600);
+  servoX.attach(SERVO_X_PIN);
+  servoY.attach(SERVO_Y_PIN);
+  servoX.write(posX);
+  servoY.write(posY);
+}
+
+void loop() {
+  // ----- รับคำสั่งจาก Raspberry Pi -----
+  if (Serial.available()) {
+    String cmd = Serial.readStringUntil('\n');
+    cmd.trim();
+
+    if (cmd.startsWith("SERVOX:")) {
+      int angle = cmd.substring(7).toInt();
+      angle = constrain(angle, 80, 180);
+      posX = angle;
+      servoX.write(posX);
+
+    } else if (cmd.startsWith("SERVOY:")) {
+      int angle = cmd.substring(7).toInt();
+      angle = constrain(angle, 60, 130);
+      posY = angle;
+      servoY.write(posY);
+
+    } else if (cmd.startsWith("MODE:")) {
+      mode = cmd.substring(5);
+      Serial.print("Switch mode: ");
+      Serial.println(mode);
+      rotating = false;  // หยุดการหมุนเมื่อเปลี่ยนโหมด
+
+    } else if (cmd == "ROTATE") {
+      mode = "ROTATE";
+      rotating = true;
+      rotateState = 0;
+      rotateCount = 0;
+      lastRotateTime = millis();
+    }
+  }
+
+  // ----- โหมดตรวจจับเสียงจาก KY-038 -----
+  if (mode == "SOUND") {
+    int leftVal = analogRead(MIC_LEFT_PIN);
+    int rightVal = analogRead(MIC_RIGHT_PIN);
+    int diff = leftVal - rightVal;
+
+    if (abs(diff) > 40) {
+      if (diff > 0) {
+        posX = max(80, posX - 10);
+      } else {
+        posX = min(180, posX + 10);
+      }
+      servoX.write(posX);
+      delay(200);
+    }
+    delay(50);
+  }
+
+  // ----- โหมด ROTATE เมื่อ KY-038 ตรวจจับไม่เจอ -----
+  if (mode == "ROTATE" && rotating) {
+    unsigned long now = millis();
+    if (now - lastRotateTime > rotateInterval) {
+      if (rotateState == 0) {
+        posX = min(180, posX + 10);
+        servoX.write(posX);
+        if (posX >= 180) rotateState = 1;
+
+      } else if (rotateState == 1) {
+        posX = max(80, posX - 10);
+        servoX.write(posX);
+        if (posX <= 80) rotateState = 2;
+
+      } else if (rotateState == 2) {
+        posX = 130;
+        servoX.write(posX);
+        rotateCount++;
+        if (rotateCount >= maxRotates) {
+          rotating = false;
+          mode = "FACE";
+          Serial.println("DONE");  // แจ้งกลับ Pi ว่าหมุนจบแล้ว
+        } else {
+          rotateState = 0;
+        }
+      }
+
+      lastRotateTime = now;
+    }
+  }
+}
